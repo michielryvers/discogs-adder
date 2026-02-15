@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Discogs Adder</title>
+<link rel="stylesheet" href="https://unpkg.com/@knadh/oat/oat.min.css" />
+<script src="https://unpkg.com/@knadh/oat/oat.min.js" defer></script>
+<style>
+  /* Accent color overrides */
+  :root {
+    --primary: rgb(207 54 80);
+    --primary-foreground: rgb(255 255 255);
+    --ring: rgb(207 54 80);
+  }
+  [data-theme="dark"] {
+    --primary: rgb(233 69 96);
+    --primary-foreground: rgb(255 255 255);
+    --ring: rgb(233 69 96);
+  }
+
+  /* App shell layout */
+  body { height: 100vh; display: flex; flex-direction: column; }
+
+  /* Header */
+  header[data-topnav] { display: flex; align-items: center; justify-content: space-between; padding: 0.6rem 1.25rem; }
+
+  /* Chat area -- the only truly custom component */
+  #chat { flex: 1; overflow-y: auto; padding: 1.25rem 1.5rem; display: flex; flex-direction: column; gap: 0.6rem; }
+  .bubble { max-width: 75%; padding: 0.7rem 1rem; border-radius: var(--radius); line-height: 1.55; white-space: pre-wrap; word-break: break-word; font-size: 0.9rem; animation: fadeInUp 0.3s ease both; }
+  .bubble.user { align-self: flex-end; background: var(--primary); color: var(--primary-foreground); border-bottom-right-radius: 4px; }
+  .bubble.assistant { align-self: flex-start; background: var(--card); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
+
+  /* Release card tweaks (inside chat) */
+  .release-card { animation: fadeInUp 0.4s ease both; }
+  .release-card img { width: 120px; height: 120px; object-fit: cover; border-radius: var(--radius); flex-shrink: 0; }
+  .release-card .info { flex: 1; min-width: 0; }
+
+  /* Choice pills */
+  .choices { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.5rem; animation: fadeInUp 0.35s ease both; }
+  .choices button { border-radius: 20px; font-size: 0.82rem; }
+  .choices button.selected { background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
+  .choices button:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  /* Thinking indicator */
+  .thinking { align-self: flex-start; display: flex; align-items: center; gap: 0.6rem; padding: 0.6rem 1rem; color: var(--muted-foreground); font-size: 0.85rem; animation: fadeIn 0.3s ease; }
+
+  /* Input bar */
+  #input-bar { padding: 0.75rem 1.25rem; border-top: 1px solid var(--border); background: var(--card); }
+  #input-bar input { border-radius: 20px; }
+  #input-bar button[type="button"] { border-radius: 50%; width: 40px; height: 40px; padding: 0; display: flex; align-items: center; justify-content: center; }
+
+  /* Welcome */
+  .welcome { align-self: center; text-align: center; padding: 3rem 1rem; animation: fadeInUp 0.5s ease both; }
+  .welcome svg { width: 48px; height: 48px; color: var(--primary); margin-bottom: 0.75rem; opacity: 0.8; }
+
+  /* Animations */
+  @keyframes fadeInUp { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+  @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+  /* Responsive */
+  @media (max-width: 600px) {
+    #chat { padding: 1rem; }
+    .bubble { max-width: 90%; font-size: 0.85rem; }
+    .release-card { flex-direction: column; align-items: center; text-align: center; }
+    .release-card img { width: 150px; height: 150px; }
+  }
+</style>
+</head>
+<body data-theme="dark">
+
+<!-- Setup dialog -->
+<dialog id="setup-dialog" closedby="none">
+  <form method="dialog" id="setup-form">
+    <header>
+      <h3>Discogs Adder</h3>
+      <p>Connect your accounts to get started</p>
+    </header>
+    <div>
+      <label data-field>
+        OpenAI Model
+        <input id="model" type="text" placeholder="e.g. gpt-5-mini" value="gpt-5-mini" />
+      </label>
+      <label data-field>
+        OpenAI API Key
+        <fieldset class="group">
+          <input id="apikey" type="password" placeholder="sk-..." />
+          <button type="button" class="outline" onclick="toggleVis('apikey', this)" title="Show/hide">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+        </fieldset>
+      </label>
+      <label data-field>
+        Discogs Personal Access Token
+        <fieldset class="group">
+          <input id="discogs-token" type="password" placeholder="Your Discogs token" />
+          <button type="button" class="outline" onclick="toggleVis('discogs-token', this)" title="Show/hide">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+        </fieldset>
+        <small data-hint>Get one at <a href="https://www.discogs.com/settings/developers" target="_blank" rel="noopener">discogs.com/settings/developers</a></small>
+      </label>
+    </div>
+    <footer>
+      <button value="save">Save &amp; Start</button>
+    </footer>
+  </form>
+</dialog>
+
+<!-- Header -->
+<header data-topnav>
+  <div class="hstack gap-2">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--primary)">
+      <circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/>
+      <line x1="12" y1="2" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="22"/>
+    </svg>
+    <strong>Discogs Adder</strong>
+  </div>
+  <menu class="buttons">
+    <button class="outline small" onclick="newSearch()">New Search</button>
+    <button class="outline small" onclick="showSetup()">Settings</button>
+    <button class="outline small" onclick="toggleTheme()" id="theme-btn" title="Toggle light/dark mode">
+      <svg id="theme-icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+      <svg id="theme-icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+    </button>
+  </menu>
+</header>
+
+<!-- Chat area -->
+<div id="chat"></div>
+
+<!-- Input bar -->
+<div id="input-bar">
+  <fieldset class="group">
+    <input id="user-input" type="text" placeholder="Enter a catalog number or barcode..." autofocus />
+    <button type="button" onclick="sendInput()" id="send-btn" title="Send">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>
+      </svg>
+    </button>
+  </fieldset>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const chat = $('#chat');
+const setupDialog = $('#setup-dialog');
+let busy = false;
+
+// --- Theme ---
+function getTheme() {
+  return localStorage.getItem('discogs-adder-theme') || 'dark';
+}
+function applyTheme(theme) {
+  document.body.setAttribute('data-theme', theme);
+  localStorage.setItem('discogs-adder-theme', theme);
+  // Show sun icon in dark mode (click to go light), moon icon in light mode (click to go dark)
+  $('#theme-icon-sun').style.display = theme === 'dark' ? 'inline' : 'none';
+  $('#theme-icon-moon').style.display = theme === 'light' ? 'inline' : 'none';
+}
+function toggleTheme() {
+  applyTheme(getTheme() === 'dark' ? 'light' : 'dark');
+}
+applyTheme(getTheme());
+
+// --- Toggle password visibility ---
+function toggleVis(id, btn) {
+  const input = document.getElementById(id);
+  const show = input.type === 'password';
+  input.type = show ? 'text' : 'password';
+  btn.innerHTML = show
+    ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>'
+    : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+}
+
+// --- Settings ---
+function loadSettings() {
+  try { return JSON.parse(localStorage.getItem('discogs-adder-settings')); } catch { return null; }
+}
+function saveSettings(s) { localStorage.setItem('discogs-adder-settings', JSON.stringify(s)); }
+
+function showSetup() {
+  const s = loadSettings();
+  if (s) {
+    $('#model').value = s.model || 'gpt-5-mini';
+    $('#apikey').value = s.apiKey || '';
+    $('#discogs-token').value = s.discogsToken || '';
+  }
+  setupDialog.showModal();
+}
+
+$('#setup-form').addEventListener('submit', e => {
+  e.preventDefault();
+  const s = {
+    model: $('#model').value.trim(),
+    apiKey: $('#apikey').value.trim(),
+    discogsToken: $('#discogs-token').value.trim()
+  };
+  if (!s.model || !s.apiKey || !s.discogsToken) {
+    // Highlight empty fields with validation
+    ['model', 'apikey', 'discogs-token'].forEach(id => {
+      const input = document.getElementById(id);
+      const key = id === 'apikey' ? 'apiKey' : id === 'discogs-token' ? 'discogsToken' : 'model';
+      if (!s[key]) {
+        input.setAttribute('aria-invalid', 'true');
+        setTimeout(() => input.removeAttribute('aria-invalid'), 2000);
+      }
+    });
+    return;
+  }
+  saveSettings(s);
+  setupDialog.close();
+  showWelcome();
+});
+
+// --- Chat ---
+function showWelcome() {
+  chat.innerHTML = '';
+  const div = document.createElement('div');
+  div.className = 'welcome';
+  div.innerHTML = `
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>
+      <line x1="12" y1="2" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="22"/>
+      <line x1="2" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="22" y2="12"/>
+    </svg>
+    <h4>Ready to search</h4>
+    <p class="text-light">Enter a catalog number or barcode to find and add a record to your Discogs collection.</p>`;
+  chat.appendChild(div);
+}
+
+function addMsg(role, text) {
+  const welcome = chat.querySelector('.welcome');
+  if (welcome) welcome.remove();
+
+  const div = document.createElement('div');
+  div.className = `bubble ${role}`;
+  div.textContent = text;
+  chat.appendChild(div);
+  chat.scrollTop = chat.scrollHeight;
+  return div;
+}
+
+function addError(text) {
+  const welcome = chat.querySelector('.welcome');
+  if (welcome) welcome.remove();
+
+  const div = document.createElement('div');
+  div.setAttribute('role', 'alert');
+  div.setAttribute('data-variant', 'error');
+  div.style.alignSelf = 'flex-start';
+  div.style.maxWidth = '75%';
+  div.style.animation = 'fadeInUp 0.3s ease both';
+  div.innerHTML = `<strong>Error</strong> ${esc(text)}`;
+  chat.appendChild(div);
+  chat.scrollTop = chat.scrollHeight;
+}
+
+function addRelease(r) {
+  const welcome = chat.querySelector('.welcome');
+  if (welcome) welcome.remove();
+
+  const div = document.createElement('div');
+  div.style.alignSelf = 'flex-start';
+  div.style.maxWidth = '75%';
+
+  const imgHtml = r.thumb ? `<img src="${esc(r.thumb)}" alt="Cover" />` : '';
+  const meta = [r.label, r.catno, r.country, r.year, r.format].filter(Boolean);
+  const badgesHtml = meta.map(m => `<span class="badge secondary">${esc(String(m))}</span>`).join(' ');
+
+  div.innerHTML = `
+    <article class="card release-card">
+      <div class="hstack gap-4" style="align-items:flex-start">
+        ${imgHtml}
+        <div class="info">
+          <strong>${esc(r.artist)} &mdash; ${esc(r.title)}</strong>
+          <div class="mt-2">${badgesHtml}</div>
+          <p class="text-light mt-2" style="font-size:0.78rem">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/></svg>
+            Release #${r.id}
+          </p>
+        </div>
+      </div>
+    </article>`;
+  chat.appendChild(div);
+  chat.scrollTop = chat.scrollHeight;
+}
+
+function addChoices(choices) {
+  const wrap = document.createElement('div');
+  wrap.className = 'choices';
+  for (const c of choices) {
+    const btn = document.createElement('button');
+    btn.className = 'outline small';
+    btn.textContent = c;
+    btn.onclick = () => {
+      wrap.querySelectorAll('button').forEach(b => { b.disabled = true; b.classList.remove('outline'); b.classList.add('ghost'); });
+      btn.classList.remove('ghost');
+      btn.classList.add('selected');
+      sendMessage(c);
+    };
+    wrap.appendChild(btn);
+  }
+  chat.appendChild(wrap);
+  chat.scrollTop = chat.scrollHeight;
+}
+
+function showThinking() {
+  const div = document.createElement('div');
+  div.className = 'thinking';
+  div.id = 'thinking';
+  div.innerHTML = '<div role="status" class="spinner small"></div> Searching Discogs...';
+  chat.appendChild(div);
+  chat.scrollTop = chat.scrollHeight;
+}
+
+function hideThinking() {
+  const el = $('#thinking');
+  if (el) el.remove();
+}
+
+function esc(s) {
+  const d = document.createElement('span');
+  d.textContent = s ?? '';
+  return d.innerHTML;
+}
+
+async function sendMessage(text) {
+  if (busy) return;
+  const settings = loadSettings();
+  if (!settings) { showSetup(); return; }
+
+  busy = true;
+  $('#send-btn').disabled = true;
+  $('#user-input').disabled = true;
+  addMsg('user', text);
+  showThinking();
+
+  try {
+    const res = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: text, settings })
+    });
+    hideThinking();
+
+    if (!res.ok) {
+      addError(`Server returned ${res.status}`);
+      return;
+    }
+
+    const data = await res.json();
+    handleResponse(data);
+  } catch (e) {
+    hideThinking();
+    addError(`Network error: ${e.message}`);
+  } finally {
+    busy = false;
+    $('#send-btn').disabled = false;
+    $('#user-input').disabled = false;
+    $('#user-input').focus();
+  }
+}
+
+function handleResponse(data) {
+  switch (data.type) {
+    case 'question':
+      addMsg('assistant', data.text);
+      if (data.choices?.length) addChoices(data.choices);
+      break;
+    case 'result':
+      addMsg('assistant', data.text);
+      if (data.release) addRelease(data.release);
+      addChoices(['Yes, add to my collection', 'No, search again']);
+      break;
+    case 'added':
+      addMsg('assistant', data.text || 'Added to your collection!');
+      if (typeof ot !== 'undefined') {
+        ot.toast('Record added to your Discogs collection', 'Success', { variant: 'success', placement: 'top-center' });
+      }
+      setTimeout(() => addMsg('assistant', 'Enter another catalog number or barcode to continue.'), 400);
+      break;
+    case 'message':
+    default:
+      addMsg('assistant', data.text || 'No response.');
+      break;
+  }
+}
+
+function sendInput() {
+  const input = $('#user-input');
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = '';
+  sendMessage(text);
+}
+
+async function newSearch() {
+  const settings = loadSettings();
+  if (!settings) { showSetup(); return; }
+  chat.innerHTML = '';
+  busy = true;
+  $('#send-btn').disabled = true;
+  $('#user-input').disabled = true;
+  showThinking();
+  try {
+    const res = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: '/new', settings })
+    });
+    hideThinking();
+    const data = await res.json();
+    handleResponse(data);
+  } catch (e) {
+    hideThinking();
+    addError('Failed to reset session.');
+  } finally {
+    busy = false;
+    $('#send-btn').disabled = false;
+    $('#user-input').disabled = false;
+    $('#user-input').focus();
+  }
+}
+
+// Enter key to send
+$('#user-input').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendInput(); }
+});
+
+// On load
+if (!loadSettings()) showSetup();
+else showWelcome();
+</script>
+</body>
+</html>
